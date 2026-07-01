@@ -2,6 +2,10 @@
  * Panel renderer script.
  * Handles the voice capture pipeline, Claude streaming, and TTS playback.
  * Communicates with the main process via the balloonAPI preload bridge.
+ *
+ * Supports two modes for speech-to-text and text-to-speech:
+ * - "browser" (default, free): Uses Web Speech API and SpeechSynthesis — no API keys needed
+ * - "assemblyai" / "elevenlabs": Uses cloud APIs via the Cloudflare Worker proxy
  */
 
 const PROXY_BASE_URL_PLACEHOLDER = "https://your-worker-name.your-subdomain.workers.dev";
@@ -14,6 +18,9 @@ let audioChunks = [];
 let assemblyAIWebSocket = null;
 let currentTranscript = "";
 let proxyBaseURL = PROXY_BASE_URL_PLACEHOLDER;
+let speechToTextProvider = "browser";
+let textToSpeechProvider = "browser";
+let browserSpeechRecognition = null;
 
 // DOM elements
 const statusDot = document.getElementById("statusDot");
@@ -27,6 +34,8 @@ async function initializePanel() {
   const config = await window.balloonAPI.getConfig();
   proxyBaseURL = config.proxyBaseURL;
   selectedModel = config.defaultModel;
+  speechToTextProvider = config.speechToTextProvider || "browser";
+  textToSpeechProvider = config.textToSpeechProvider || "browser";
 }
 
 initializePanel();
@@ -80,14 +89,70 @@ function updateVoiceStateUI(state) {
   }
 }
 
+// ─── Speech-to-Text ───────────────────────────────────────────────────────────
+
 /**
  * Starts capturing audio from the user's microphone.
- * Opens a WebSocket connection to AssemblyAI for real-time transcription.
+ * Uses either browser Web Speech API or AssemblyAI streaming depending on config.
  */
 async function startMicrophoneCapture() {
   updateVoiceStateUI("listening");
-  audioChunks = [];
   currentTranscript = "";
+
+  if (speechToTextProvider === "browser") {
+    startBrowserSpeechRecognition();
+  } else {
+    await startAssemblyAICapture();
+  }
+}
+
+/**
+ * Uses the browser's built-in Web Speech API for speech recognition.
+ * Free, no API key required. Works in Chrome/Edge/Electron.
+ */
+function startBrowserSpeechRecognition() {
+  const SpeechRecognitionConstructor = window.SpeechRecognition || window.webkitSpeechRecognition;
+
+  if (!SpeechRecognitionConstructor) {
+    console.error("Browser Speech Recognition not available");
+    updateVoiceStateUI("idle");
+    return;
+  }
+
+  browserSpeechRecognition = new SpeechRecognitionConstructor();
+  browserSpeechRecognition.continuous = true;
+  browserSpeechRecognition.interimResults = true;
+  browserSpeechRecognition.lang = "en-US";
+
+  browserSpeechRecognition.onresult = (speechRecognitionEvent) => {
+    let interimTranscriptText = "";
+    let finalTranscriptText = "";
+
+    for (let resultIndex = 0; resultIndex < speechRecognitionEvent.results.length; resultIndex++) {
+      const recognitionResult = speechRecognitionEvent.results[resultIndex];
+      if (recognitionResult.isFinal) {
+        finalTranscriptText += recognitionResult[0].transcript;
+      } else {
+        interimTranscriptText += recognitionResult[0].transcript;
+      }
+    }
+
+    currentTranscript = finalTranscriptText || interimTranscriptText;
+  };
+
+  browserSpeechRecognition.onerror = (speechRecognitionError) => {
+    console.error("Browser speech recognition error:", speechRecognitionError.error);
+  };
+
+  browserSpeechRecognition.start();
+}
+
+/**
+ * Starts capturing audio with AssemblyAI streaming transcription.
+ * Requires a deployed Cloudflare Worker with ASSEMBLYAI_API_KEY configured.
+ */
+async function startAssemblyAICapture() {
+  audioChunks = [];
 
   try {
     const audioStream = await navigator.mediaDevices.getUserMedia({
@@ -99,7 +164,6 @@ async function startMicrophoneCapture() {
       },
     });
 
-    // Start recording audio for AssemblyAI streaming
     const audioContext = new AudioContext({ sampleRate: 16000 });
     const sourceNode = audioContext.createMediaStreamSource(audioStream);
     const processorNode = audioContext.createScriptProcessor(4096, 1, 1);
@@ -109,7 +173,6 @@ async function startMicrophoneCapture() {
       const pcm16Buffer = convertFloat32ToPCM16(inputData);
       audioChunks.push(pcm16Buffer);
 
-      // Stream to AssemblyAI if websocket is open
       if (assemblyAIWebSocket && assemblyAIWebSocket.readyState === WebSocket.OPEN) {
         const base64Audio = arrayBufferToBase64(pcm16Buffer);
         assemblyAIWebSocket.send(JSON.stringify({ audio: base64Audio }));
@@ -119,10 +182,8 @@ async function startMicrophoneCapture() {
     sourceNode.connect(processorNode);
     processorNode.connect(audioContext.destination);
 
-    // Store references for cleanup
     mediaRecorder = { audioStream, audioContext, sourceNode, processorNode };
 
-    // Connect to AssemblyAI for real-time transcription
     await connectToAssemblyAIStreaming();
   } catch (microphoneAccessError) {
     console.error("Microphone access failed:", microphoneAccessError);
@@ -170,21 +231,27 @@ async function connectToAssemblyAIStreaming() {
 async function stopMicrophoneCaptureAndProcess() {
   updateVoiceStateUI("processing");
 
-  // Stop audio recording
-  if (mediaRecorder) {
-    mediaRecorder.processorNode.disconnect();
-    mediaRecorder.sourceNode.disconnect();
-    mediaRecorder.audioContext.close();
-    mediaRecorder.audioStream.getTracks().forEach((track) => track.stop());
-    mediaRecorder = null;
-  }
+  if (speechToTextProvider === "browser") {
+    // Stop browser speech recognition
+    if (browserSpeechRecognition) {
+      browserSpeechRecognition.stop();
+      browserSpeechRecognition = null;
+    }
+  } else {
+    // Stop AssemblyAI audio recording
+    if (mediaRecorder) {
+      mediaRecorder.processorNode.disconnect();
+      mediaRecorder.sourceNode.disconnect();
+      mediaRecorder.audioContext.close();
+      mediaRecorder.audioStream.getTracks().forEach((track) => track.stop());
+      mediaRecorder = null;
+    }
 
-  // Close AssemblyAI websocket
-  if (assemblyAIWebSocket) {
-    // Request final transcript
-    assemblyAIWebSocket.send(JSON.stringify({ terminate_session: true }));
-    assemblyAIWebSocket.close();
-    assemblyAIWebSocket = null;
+    if (assemblyAIWebSocket) {
+      assemblyAIWebSocket.send(JSON.stringify({ terminate_session: true }));
+      assemblyAIWebSocket.close();
+      assemblyAIWebSocket = null;
+    }
   }
 
   // Wait a brief moment for final transcript to arrive
@@ -205,6 +272,8 @@ async function stopMicrophoneCaptureAndProcess() {
   // Send to Claude with streaming
   await sendToClaudeStreaming(finalTranscript, screenshots);
 }
+
+// ─── Claude API ───────────────────────────────────────────────────────────────
 
 /**
  * Sends the user's transcript and screenshots to Claude via the Cloudflare Worker
@@ -325,13 +394,74 @@ async function sendToClaudeStreaming(userTranscript, screenshots) {
   }
 }
 
+// ─── Text-to-Speech ───────────────────────────────────────────────────────────
+
 /**
- * Sends text to ElevenLabs TTS via the Cloudflare Worker proxy
- * and plays the resulting audio.
+ * Speaks the response text using either browser SpeechSynthesis (free) or
+ * ElevenLabs via the Worker proxy, depending on config.
  */
 async function playTextToSpeech(textToSpeak) {
   if (!textToSpeak) return;
 
+  if (textToSpeechProvider === "browser") {
+    await playBrowserTextToSpeech(textToSpeak);
+  } else {
+    await playElevenLabsTextToSpeech(textToSpeak);
+  }
+}
+
+/**
+ * Uses the browser's built-in SpeechSynthesis API for text-to-speech.
+ * Free, no API key required. Works on all modern browsers/Electron.
+ */
+async function playBrowserTextToSpeech(textToSpeak) {
+  return new Promise((resolve) => {
+    if (!window.speechSynthesis) {
+      console.error("Browser SpeechSynthesis not available");
+      resolve();
+      return;
+    }
+
+    window.balloonAPI.sendTTSStarted();
+
+    const speechUtterance = new SpeechSynthesisUtterance(textToSpeak);
+    speechUtterance.rate = 1.1;
+    speechUtterance.pitch = 1.0;
+    speechUtterance.volume = 1.0;
+
+    // Try to pick a natural-sounding English voice
+    const availableVoices = window.speechSynthesis.getVoices();
+    const preferredVoice = availableVoices.find(
+      (voice) => voice.lang.startsWith("en") && voice.name.includes("Natural")
+    ) || availableVoices.find(
+      (voice) => voice.lang.startsWith("en") && voice.localService
+    ) || availableVoices.find(
+      (voice) => voice.lang.startsWith("en")
+    );
+
+    if (preferredVoice) {
+      speechUtterance.voice = preferredVoice;
+    }
+
+    speechUtterance.onend = () => {
+      window.balloonAPI.sendTTSEnded();
+      resolve();
+    };
+
+    speechUtterance.onerror = () => {
+      window.balloonAPI.sendTTSEnded();
+      resolve();
+    };
+
+    window.speechSynthesis.speak(speechUtterance);
+  });
+}
+
+/**
+ * Sends text to ElevenLabs TTS via the Cloudflare Worker proxy
+ * and plays the resulting audio. Requires ELEVENLABS_API_KEY in the Worker.
+ */
+async function playElevenLabsTextToSpeech(textToSpeak) {
   try {
     window.balloonAPI.sendTTSStarted();
 
@@ -366,6 +496,8 @@ async function playTextToSpeech(textToSpeak) {
     window.balloonAPI.sendTTSEnded();
   }
 }
+
+// ─── Helpers ──────────────────────────────────────────────────────────────────
 
 /**
  * Builds the system prompt instructing Claude how to respond.
