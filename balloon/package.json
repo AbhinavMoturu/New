@@ -1,0 +1,44 @@
+{
+  "name": "balloon",
+  "version": "1.0.0",
+  "description": "Balloon - AI assistant that lives next to your cursor. Cross-platform desktop app.",
+  "main": "src/main/main.js",
+  "scripts": {
+    "start": "electron .",
+    "build": "electron-builder",
+    "build:win": "electron-builder --win",
+    "build:mac": "electron-builder --mac",
+    "build:linux": "electron-builder --linux",
+    "test": "vitest run",
+    "test:watch": "vitest"
+  },
+  "dependencies": {
+    "electron-globalshortcut": "^1.0.2",
+    "node-global-key-listener": "^0.3.0",
+    "screenshot-desktop": "^1.15.0"
+  },
+  "devDependencies": {
+    "electron": "^35.1.5",
+    "electron-builder": "^26.0.12",
+    "vitest": "^3.2.3"
+  },
+  "build": {
+    "appId": "com.balloon.desktop",
+    "productName": "Balloon",
+    "directories": {
+      "output": "dist"
+    },
+    "win": {
+      "target": ["nsis"],
+      "icon": "assets/icon.ico"
+    },
+    "mac": {
+      "target": ["dmg"],
+      "icon": "assets/icon.icns"
+    },
+    "linux": {
+      "target": ["AppImage"],
+      "icon": "assets/icon.png"
+    }
+  }
+}
