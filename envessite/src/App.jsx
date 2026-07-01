@@ -3,6 +3,7 @@ import { Canvas, useFrame } from '@react-three/fiber';
 import { OrbitControls } from '@react-three/drei';
 import gsap from 'gsap';
 import ScrollTrigger from 'gsap/ScrollTrigger';
+import ErrorBoundary from './ErrorBoundary.jsx';
 import './App.css';
 
 function Logo() {
@@ -47,12 +48,20 @@ function App() {
     <div>
       <header className="hero">
         <div className="canvas-container">
-          <Canvas camera={{ position: [0, 0, 4] }}>
-            <ambientLight intensity={0.5} />
-            <pointLight position={[10, 10, 10]} />
-            <Logo />
-            <OrbitControls enableZoom={false} />
-          </Canvas>
+          <ErrorBoundary
+            fallback={
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', height: '100%', color: '#fff' }}>
+                <p>3D content unavailable. Your browser may not support WebGL.</p>
+              </div>
+            }
+          >
+            <Canvas camera={{ position: [0, 0, 4] }}>
+              <ambientLight intensity={0.5} />
+              <pointLight position={[10, 10, 10]} />
+              <Logo />
+              <OrbitControls enableZoom={false} />
+            </Canvas>
+          </ErrorBoundary>
         </div>
         <h1>Envees</h1>
         <p className="tagline">The Art of Hospitality, Engineered.</p>
