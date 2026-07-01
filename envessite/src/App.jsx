@@ -1,8 +1,9 @@
 import { useRef, useEffect } from 'react';
-import { Canvas, useFrame } from '@react-three/fiber';
-import { OrbitControls } from '@react-three/drei';
-import gsap from 'gsap';
-import ScrollTrigger from 'gsap/ScrollTrigger';
+import { useFrame } from '@react-three/fiber';
+import { fadeIn, animateSections } from './utils/animations';
+import Scene3D from './components/Scene3D';
+import Section from './components/Section';
+import Card from './components/Card';
 import './App.css';
 
 function Logo() {
@@ -21,59 +22,38 @@ function Logo() {
   );
 }
 
-gsap.registerPlugin(ScrollTrigger);
+const SERVICES = ['Brand Strategy', 'Digital Marketing', 'Design & Identity'];
 
 function App() {
   useEffect(() => {
-    gsap.from('.tagline', {
-      opacity: 0,
-      y: 50,
-      duration: 1,
-    });
-    gsap.utils.toArray('.section').forEach((section) => {
-      gsap.from(section, {
-        scrollTrigger: {
-          trigger: section,
-          start: 'top 80%',
-        },
-        opacity: 0,
-        y: 50,
-        duration: 0.8,
-      });
-    });
+    fadeIn('.tagline', { duration: 1 });
+    animateSections('.section');
   }, []);
 
   return (
     <div>
       <header className="hero">
-        <div className="canvas-container">
-          <Canvas camera={{ position: [0, 0, 4] }}>
-            <ambientLight intensity={0.5} />
-            <pointLight position={[10, 10, 10]} />
-            <Logo />
-            <OrbitControls enableZoom={false} />
-          </Canvas>
-        </div>
+        <Scene3D>
+          <Logo />
+        </Scene3D>
         <h1>Envees</h1>
         <p className="tagline">The Art of Hospitality, Engineered.</p>
       </header>
 
-      <section className="section">
-        <h2>Vision &amp; Mission</h2>
+      <Section title="Vision &amp; Mission">
         <p>
           We craft unforgettable experiences, blending bold strategy with artistic
           flair to elevate hospitality brands.
         </p>
-      </section>
+      </Section>
 
-      <section className="section">
-        <h2>Services</h2>
+      <Section title="Services">
         <div className="cards">
-          <div className="card">Brand Strategy</div>
-          <div className="card">Digital Marketing</div>
-          <div className="card">Design &amp; Identity</div>
+          {SERVICES.map((service) => (
+            <Card key={service} label={service} />
+          ))}
         </div>
-      </section>
+      </Section>
     </div>
   );
 }
